@@ -1,0 +1,32 @@
+name: Build Python IPA (a-Shell-mini)
+on:
+  workflow_dispatch:
+
+jobs:
+  build-python-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Checkout a-Shell
+        uses: actions/checkout@v4
+
+      - name: Init SwiftTerm submodule
+        run: git submodule update --init SwiftTerm
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Build unsigned a-Shell-mini (device arm64)
+        run: uv run ci/build-app.py build a-Shell-mini device
+
+      - name: Package unsigned .ipa
+        run: |
+          APP_PATH=$(find . -name "a-Shell-mini.app" -path "*Release-iphoneos*" -o -name "a-Shell-mini.app" -path "*Debug-iphoneos*" | head -n 1)
+          mkdir -p Payload
+          cp -r "$APP_PATH" Payload/
+          zip -r a-Shell-mini.ipa Payload
+
+      - name: Upload .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-Shell-mini-python-ipa
+          path: a-Shell-mini.ipa
