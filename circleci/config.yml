@@ -1,0 +1,75 @@
+version: 2.1
+
+jobs:
+  build-python-ipa:
+    macos:
+      xcode: "26.4.0" # Or closest Xcode 26.x image available on CircleCI
+    resource_class: macos.m1.medium.gen1
+    steps:
+      - checkout
+
+      - run:
+          name: Init SwiftTerm submodule
+          command: |
+            git submodule sync
+            git submodule update --init SwiftTerm
+
+      - run:
+          name: Install uv
+          command: |
+            curl -LsSf https://astral.sh | sh
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> $BASH_ENV
+
+      - run:
+          name: Remove mp4pro references so build does not fail
+          command: |
+            python3 - << 'EOF'
+            import json, os
+
+            # 1. Strip mp4pro from xcfs/frameworks.json if present
+            if os.path.exists("xcfs/frameworks.json"):
+                with open("xcfs/frameworks.json", "r") as f:
+                    data = json.load(f)
+
+                def strip_mp4pro(obj):
+                    if isinstance(obj, dict):
+                        return {k: strip_mp4pro(v) for k, v in obj.items() if "mp4pro" not in k.lower() and "mp4pro" not in str(v).lower()}
+                    elif isinstance(obj, list):
+                        return [strip_mp4pro(i) for i in obj if "mp4pro" not in str(i).lower()]
+                    return obj
+
+                with open("xcfs/frameworks.json", "w") as f:
+                    json.dump(strip_mp4pro(data), f, indent=2)
+
+            # 2. Strip mp4pro lines from ci/build-app.py if hardcoded
+            if os.path.exists("ci/build-app.py"):
+                with open("ci/build-app.py", "r") as f:
+                    lines = f.readlines()
+                with open("ci/build-app.py", "w") as f:
+                    f.writelines([l for l in lines if "mp4pro" not in l.lower()])
+            EOF
+
+      - run:
+          name: Build unsigned a-Shell-mini (device arm64)
+          command: uv run ci/build-app.py build a-Shell-mini device
+
+      - run:
+          name: Package unsigned .ipa
+          command: |
+            APP_PATH=$(find . -name "a-Shell-mini.app" \( -path "*Release-iphoneos*" -o -path "*Debug-iphoneos*" \) | head -n 1)
+            if [ -z "$APP_PATH" ]; then
+              echo "Could not find built a-Shell-mini.app"
+              exit 1
+            fi
+            mkdir -p Payload
+            cp -r "$APP_PATH" Payload/
+            zip -r a-Shell-mini.ipa Payload
+
+      - store_artifacts:
+          path: a-Shell-mini.ipa
+          destination: a-Shell-mini-python-ipa/a-Shell-mini.ipa
+
+workflows:
+  build:
+    jobs:
+      - build-python-ipa
